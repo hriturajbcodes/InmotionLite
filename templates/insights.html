@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Insights{% endblock %}
+
+{% block content %}
+<section class="stack">
+  <div class="sub" style="font-weight:600;text-transform:uppercase;letter-spacing:.06em">Insights for decision-making</div>
+  <h1 class="sec-title" id="headline">Decisions this week, and the evidence behind each.</h1>
+  <p class="lede" id="lede">Each card states what we recommend, why, what it changes, and how sure we are. Recommendations are rules applied to the last 7 days of complete trips. They are proposals for management to confirm.</p>
+</section>
+
+<section class="grid3" id="decisions" aria-label="Decisions"></section>
+
+<section class="two">
+  <article class="card">
+    <h2 class="ct">How much material is the gap?</h2>
+    <p class="sub" id="gapSub"></p>
+    <div id="gapRows" style="margin-top:8px"></div>
+    <p class="sub" id="gapRead" style="margin-top:10px"></p>
+  </article>
+  <article class="card">
+    <h2 class="ct">What should the tolerance be?</h2>
+    <p class="sub">Pick a limit to see how many trips it would flag.</p>
+    <div class="whatif" id="whatif" role="group" aria-label="Tolerance limit"></div>
+    <div class="kv" style="margin-top:12px"><span>Trips passing</span><b class="strong" id="wiPct">—</b></div>
+    <div class="kv"><span>Trips flagged for review</span><b class="strong" id="wiFlag">—</b></div>
+    <div class="bar-track" aria-hidden="true"><div class="bar-fill" id="wiBar" style="width:0"></div></div>
+    <p class="sub" id="wiRead" style="margin-top:10px"></p>
+  </article>
+</section>
+
+<section class="two">
+  <article class="card">
+    <h2 class="ct">Where the difference comes from</h2>
+    <p class="sub">Average bias in MT by shift and load size (static minus in-motion). Darker means a larger gap.</p>
+    <div class="heat" id="heat" role="table" aria-label="Average bias by shift and load size"></div>
+    <p class="sub" id="heatRead" style="margin-top:10px"></p>
+  </article>
+  <article class="card">
+    <h2 class="ct">Other patterns worth knowing</h2>
+    <div id="patterns"></div>
+  </article>
+</section>
+
+<section class="card">
+  <div class="head">
+    <h2 class="ct">Actions that follow</h2>
+    <span class="sub">Proposed for management to confirm. Owners and dates are not assigned yet.</span>
+  </div>
+  <div id="actions"></div>
+</section>
+
+<section class="card">
+  <h2 class="ct">What the numbers say for the current production day</h2>
+  <p class="sub" id="interpSub"></p>
+  <ul class="interp" id="interp"></ul>
+</section>
+
+<footer class="page-foot">
+  <span>Method: difference = static net minus in-motion net, per complete matched trip. Production day runs 22:00 to 22:00 IST.</span>
+  <span>Tolerance <b id="tolTxt"></b> MT · pass target <b id="tgtTxt"></b>%.</span>
+</footer>
+{% endblock %}

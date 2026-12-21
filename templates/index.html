@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+{% block title %}Overview{% endblock %}
+
+{% block bar_tools %}
+<div class="seg" id="areaSeg" role="group" aria-label="Area">
+  <button type="button" data-v="ALL" aria-pressed="true">All</button>
+  <button type="button" data-v="BF1" aria-pressed="false">BF1</button>
+  <button type="button" data-v="BF2" aria-pressed="false">BF2</button>
+</div>
+{% endblock %}
+
+{% block content %}
+{% macro datectl(p, label) %}
+<span class="dctl" id="{{ p }}Ctl">
+  <span class="seg" id="{{ p }}Mode" role="group" aria-label="{{ label }} date selection">
+    <button type="button" data-v="range" aria-pressed="true">Date range</button>
+    <button type="button" data-v="day" aria-pressed="false">Single day</button>
+  </span>
+  <span class="dr-range">
+    <label class="inl">From <input type="date" id="{{ p }}From" aria-label="{{ label }} from date"></label>
+    <label class="inl">To <input type="date" id="{{ p }}To" aria-label="{{ label }} to date"></label>
+  </span>
+  <span class="dr-day" hidden>
+    <button type="button" class="btn sm" id="{{ p }}DPrev" aria-label="Previous day">‹</button>
+    <input type="date" id="{{ p }}Day" aria-label="{{ label }} day">
+    <button type="button" class="btn sm" id="{{ p }}DNext" aria-label="Next day">›</button>
+    <label class="inl"><input type="checkbox" id="{{ p }}Pd"> Production day (22:00 to 22:00)</label>
+  </span>
+</span>
+{% endmacro %}
+<!-- One date selection for the whole page -->
+<section class="card datebar" aria-label="Date selection for the whole page">
+  <div class="db-top">
+    <div>
+      <h2 class="ct">Show data for</h2>
+      <span class="sub">One selection for the latest trip, the chart, the summary and the table below.</span>
+    </div>
+    <div class="db-now" id="dNow" aria-live="polite"></div>
+  </div>
+  <div class="rng" role="group" aria-label="Date selection">
+    <div class="seg" id="dPresetSeg" role="group" aria-label="Quick period">
+      <button type="button" data-v="shift" aria-pressed="true">Current shift</button>
+      <button type="button" data-v="day" aria-pressed="false">Today</button>
+      <button type="button" data-v="7" aria-pressed="false">7 days</button>
+      <button type="button" data-v="30" aria-pressed="false">30 days</button>
+      <button type="button" data-v="all" aria-pressed="false">All</button>
+    </div>
+    {{ datectl("d", "Page") }}
+  </div>
+  <div class="note" id="dNote" role="status" hidden></div>
+</section>
+
+<!-- Latest trip -->
+<section class="stack" aria-labelledby="latestH">
+  <div class="sec-head">
+    <div>
+      <h2 class="sec-title" id="latestH">Latest trip</h2>
+      <span class="sub" id="latestSub">Most recent trip</span>
+    </div>
+    <div class="rng" role="group" aria-label="Browse trips">
+      <button type="button" class="btn" id="cClear">Latest</button>
+      <button type="button" class="btn" id="cPrev" aria-label="Older trip">‹ Older</button>
+      <button type="button" class="btn" id="cNext" aria-label="Newer trip">Newer ›</button>
+    </div>
+  </div>
+  <div class="row">
+    <article class="card tile">
+      <div class="tile-h"><i style="background:var(--ink)"></i><h3>Torpedo details</h3></div>
+      <div class="tile-s">Latest trip</div>
+      <div class="kv"><span>Cast ID</span><b id="lCast">—</b></div>
+      <div class="kv"><span>Torpedo no.</span><b class="strong" id="lTorp">—</b></div>
+      <div class="kv"><span>Area</span><b id="lArea">—</b></div>
+    </article>
+    <article class="card tile">
+      <div class="tile-h"><i style="background:#FF8A4C"></i><h3>In-motion</h3></div>
+      <div class="tile-s" id="lITime">Weighed at —</div>
+      <div class="kv"><span>Gross</span><b id="lIG">—</b></div>
+      <div class="kv"><span>Tare</span><b id="lIT">—</b></div>
+      <div class="kv"><span>Net</span><b class="strong ember" id="lIN">—</b></div>
+    </article>
+    <article class="card tile">
+      <div class="tile-h"><i style="background:#8DB3FF"></i><h3>Static</h3></div>
+      <div class="tile-s" id="lSTime">Weighed at —</div>
+      <div class="kv"><span>Gross</span><b id="lSG">—</b></div>
+      <div class="kv"><span>Tare</span><b id="lST">—</b></div>
+      <div class="kv"><span>Net</span><b class="strong blue" id="lSN">—</b></div>
+    </article>
+    <article class="card tile">
+      <div class="tile-h"><i style="background:var(--ok)"></i><h3>Net weight</h3></div>
+      <div class="tile-s">Static minus in-motion</div>
+      <div class="kv"><span>In-motion net</span><b id="nIN">—</b></div>
+      <div class="kv"><span>Static net</span><b id="nSN">—</b></div>
+      <div class="kv"><span>Difference</span><b class="strong" id="nD">—</b></div>
+    </article>
+  </div>
+</section>
+
+<!-- Chart + summary -->
+<section class="row">
+  <article class="card chart-card">
+    <div class="head">
+      <h2 class="ct" id="chartTitle">Torpedo by torpedo</h2>
+      <div class="seg" id="typeSeg" role="group" aria-label="Chart type">
+        <button type="button" data-v="scatter" aria-pressed="true">Dots</button>
+        <button type="button" data-v="bars" aria-pressed="false">Bars</button>
+        <button type="button" data-v="box" aria-pressed="false">Box plot</button>
+      </div>
+    </div>
+    <p class="sub" id="chartSub"></p>
+    <div class="chart-tools">
+      <div class="legend" id="legend"></div>
+      <div class="legend">
+        <label id="hiWrap">Highlight torpedo <select id="hiSel" aria-label="Highlight a torpedo"><option value="">All</option></select></label>
+        <label id="grpWrap" hidden>Group by <select id="grpSel" aria-label="Box plot grouping"><option value="day">Production day</option><option value="shift">Shift</option><option value="hour">Hour</option><option value="torp">Torpedo</option><option value="area">Area</option></select></label>
+        <div class="zoom" role="group" aria-label="Zoom">
+          <button type="button" class="btn sm" id="zIn" aria-label="Zoom in">+</button>
+          <button type="button" class="btn sm" id="zOut" aria-label="Zoom out">−</button>
+          <button type="button" class="btn sm" id="zTol">Zoom to tolerance</button>
+          <button type="button" class="btn sm" id="zFit">Fit all</button>
+        </div>
+      </div>
+    </div>
+    <div class="plot-box" id="plotBox"></div>
+    <p class="foot-note" id="chartNote"></p>
+  </article>
+
+  <article class="card summary-card">
+    <h2 class="ct">Summary for this range</h2>
+    <p class="sub" id="sumSub"></p>
+    <div class="stat-grid" id="sumStats"></div>
+    <h3 class="mini-h">By shift</h3>
+    <div id="shifts"></div>
+    <h3 class="mini-h">Outside tolerance most often</h3>
+    <div id="topT"></div>
+  </article>
+</section>
+
+<!-- Largest differences -->
+<section class="card" aria-labelledby="diffH">
+  <div class="head">
+    <h2 class="ct" id="diffH">Trips</h2>
+  </div>
+  <p class="sub" id="diffNote"></p>
+
+  <div class="toolbar">
+    <span class="count" id="tCount" aria-live="polite"></span>
+    <label class="inl">Min difference
+      <select id="fMin" aria-label="Minimum difference">
+        <option value="0">Any</option><option value="1">1.0 MT or more</option><option value="1.5">1.5 MT or more</option><option value="2">2.0 MT or more</option>
+      </select>
+    </label>
+    <label class="inl">Sort by
+      <select id="fSort" aria-label="Sort rows">
+        <option value="time">Latest first</option><option value="abs">Largest difference</option><option value="torp">Torpedo</option><option value="cast">Cast ID</option>
+      </select>
+    </label>
+    <button type="button" class="btn" id="fReset">Reset filters</button>
+    <button type="button" class="btn pri" id="exportBtn"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14"/></svg>Export to Excel</button>
+  </div>
+  <div class="note" id="exportMsg" role="status" hidden></div>
+
+  <div class="scroll">
+    <div class="tbl" role="table" aria-label="Trips">
+      <div class="tr th" role="row">
+        <div role="columnheader">Weighed</div><div role="columnheader">Cast ID</div><div role="columnheader" class="k">Torpedo</div><div role="columnheader">Area</div><div role="columnheader">Shift</div>
+        <div role="columnheader" class="r">Static gross</div><div role="columnheader" class="r">In-motion gross</div>
+        <div role="columnheader" class="r">Static tare</div><div role="columnheader" class="r">In-motion tare</div>
+        <div role="columnheader" class="r">Static net</div><div role="columnheader" class="r">In-motion net</div><div role="columnheader" class="r k">Difference</div><div role="columnheader">Status</div>
+      </div>
+      <div class="tr tf" role="row">
+        <div role="cell"></div>
+        <div role="cell"><input type="text" id="fCast" placeholder="Search cast" aria-label="Filter by cast ID"></div>
+        <div role="cell"><select id="fTorp" aria-label="Filter by torpedo"><option value="">All</option></select></div>
+        <div role="cell"><select id="fArea" aria-label="Filter by area"><option value="">All</option><option value="BF1">BF1</option><option value="BF2">BF2</option></select></div>
+        <div role="cell"><select id="fShift" aria-label="Filter by shift"><option value="">All</option><option value="A">Shift A</option><option value="B">Shift B</option><option value="C">Shift C</option></select></div>
+        <div role="cell"></div><div role="cell"></div><div role="cell"></div><div role="cell"></div><div role="cell"></div><div role="cell"></div>
+        <div role="cell"><select id="fDir" aria-label="Filter by direction of difference"><option value="">All</option><option value="hi">Static higher</option><option value="lo">In-motion higher</option></select></div>
+        <div role="cell"><select id="fStatus" aria-label="Filter by status"><option value="">All</option><option value="out">Outside tolerance</option><option value="in">Inside tolerance</option><option value="inc">Not complete</option></select></div>
+      </div>
+      <div id="tbody"></div>
+    </div>
+  </div>
+  <div class="empty" id="tEmpty" hidden>No trips match these filters. Use Reset filters to start again.</div>
+  <div class="foot"><span id="tFoot"></span><button type="button" class="btn" id="tMore" hidden>Show more</button></div>
+</section>
+
+<footer class="page-foot">
+  <span>Difference = static net weight minus in-motion net weight. Production day runs 22:00 to 22:00 IST.</span>
+  <span>Tolerance <b id="tolTxt"></b> MT · pass target <b id="tgtTxt"></b>% (set DELTA_TOLERANCE_MT and PASS_TARGET_PCT to change).</span>
+</footer>
+{% endblock %}

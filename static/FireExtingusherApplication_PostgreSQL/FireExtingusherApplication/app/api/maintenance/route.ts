@@ -1,0 +1,8 @@
+import { NextResponse } from 'next/server';
+import { currentUser } from '@/lib/auth'; import { pool } from '@/lib/db';
+export async function POST(req:Request) {
+ const user=await currentUser(); if(!user)return NextResponse.json({error:'Authentication required'},{status:401}); if(!['admin','supervisor','technician'].includes(user.role))return NextResponse.json({error:'Not authorized'},{status:403});
+ let client; try {const b=await req.json(); if(!b.equipment_id||!b.completed_at||!b.technician_name||!b.scheduled_tasks||!b.next_maintenance_date)return NextResponse.json({error:'Complete all required fields'},{status:400});
+ client=await pool.connect(); await client.query('BEGIN'); const record=await client.query('INSERT INTO maintenance_records (equipment_id,completed_at,technician_id,technician_name,scheduled_tasks,additional_tasks,findings,condition_after_service,downtime_hours,work_order_number,next_maintenance_date) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *',[b.equipment_id,b.completed_at,user.id,b.technician_name,b.scheduled_tasks,b.additional_tasks||null,b.findings||null,b.condition_after_service||'good',Number(b.downtime_hours||0),b.work_order_number||null,b.next_maintenance_date]); const equipment=await client.query('UPDATE equipment SET last_maintenance_date=$1::timestamptz::date,next_maintenance_date=$2 WHERE id=$3 RETURNING *',[b.completed_at,b.next_maintenance_date,b.equipment_id]); await client.query('COMMIT'); return NextResponse.json({record:record.rows[0],equipment:equipment.rows[0]},{status:201});
+ }catch(e){if(client)await client.query('ROLLBACK');console.error(e);return NextResponse.json({error:'Unable to save maintenance record'},{status:400});}finally{client?.release();}
+}

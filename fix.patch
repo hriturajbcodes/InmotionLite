@@ -1,0 +1,119 @@
+diff --git a/static/app.css b/static/app.css
+index 0fa1899..2ae097b 100644
+--- a/static/app.css
++++ b/static/app.css
+@@ -118,8 +118,8 @@ select,input[type=text]{min-height:32px;padding:0 8px;border:1px solid var(--lin
+ .note{font-size:12.5px;padding:8px 12px;border-radius:8px;background:var(--neu-bg);color:var(--neu-fg);margin-bottom:10px}
+ .note.err{background:var(--bad-bg);color:var(--bad-fg)}
+ .scroll{overflow-x:auto}
+-.tbl{min-width:1080px}
+-.tr{display:grid;grid-template-columns:1.1fr 1fr .8fr .6fr .6fr .9fr .9fr .9fr .9fr .9fr 1.5fr;gap:10px;align-items:center;padding:9px 6px;border-top:1px solid var(--line);font-size:13px;font-variant-numeric:tabular-nums}
++.tbl{min-width:1300px}
++.tr{display:grid;grid-template-columns:1.1fr 1fr .8fr .6fr .6fr .9fr .9fr .9fr .9fr .9fr .9fr .9fr 1.5fr;gap:10px;align-items:center;padding:9px 6px;border-top:1px solid var(--line);font-size:13px;font-variant-numeric:tabular-nums}
+ .tr.th{border-top:0;font-size:12px;font-weight:600;color:var(--ink2);padding-bottom:6px}
+ .tr.tf{border-top:0;padding-top:0;padding-bottom:10px}
+ .tr.tf select,.tr.tf input{width:100%}
+diff --git a/static/app.js b/static/app.js
+index 7c82274..e744453 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -95,13 +95,15 @@
+         .every(function (k) { return r[k] != null; });
+   };
+   WP.mapRow = function (r) {
+-    var t = WP.parseWall(r.STATIC_RECORD_TIME);
++    /* The date of a row is its record time; if the view has none, the next time it does have (so no row is dropped). */
++    var tStr = r.STATIC_RECORD_TIME || r.STATIC_GROSS_TIME || r.STATIC_TARE_TIME || r.IMWB_GROSS_TIME || r.IMWB_TARE_TIME || '';
++    var t = WP.parseWall(tStr);
+     var stN = num(r.STATIC_NET_WT), inN = num(r.IMWB_NET_WT);
+     var diff = num(r.NET_WT_DIFFERENCE);
+     if (diff == null && stN != null && inN != null) diff = stN - inN;
+     var inTimeStr = r.IMWB_TARE_TIME || r.IMWB_GROSS_TIME || '';
+     return {
+-      raw: r, t: t, ts: r.STATIC_RECORD_TIME,
++      raw: r, t: t, ts: tStr,
+       cast: r.BFCASTID || '—', torp: r.TORPEDO_NO || '—', area: r.STATIC_SOURCE || '—',
+       stG: num(r.STATIC_GROSS_WT), stT: num(r.STATIC_TARE_WT), stN: stN,
+       inG: num(r.IMWB_GROSS_WT), inT: num(r.IMWB_TARE_WT), inN: inN,
+@@ -277,7 +279,7 @@
+     function refresh() { syncRange(o, segId, p + 'From', p + 'To'); onChange(); }
+     WP.seg(p + 'Mode', function (v) {
+       o.mode = v;
+-      if (v === 'day') { var d = o.from || o.to || $(p + 'Day').max; if (d) { o.from = o.to = d; } } else { o.pd = false; }
++      if (v === 'day') { var d = o.from || o.to || $(p + 'Day').getAttribute('data-max'); if (d) { o.from = o.to = d; } } else { o.pd = false; }
+       refresh();
+     });
+     function rangeChanged() {
+@@ -288,10 +290,10 @@
+     $(p + 'From').addEventListener('change', rangeChanged); $(p + 'To').addEventListener('change', rangeChanged);
+     $(p + 'Day').addEventListener('change', function () { o.from = o.to = this.value; if (!this.value) o.from = o.to = ''; refresh(); });
+     function step(dir) {
+-      var inp = $(p + 'Day'), base = (o.from && o.from === o.to) ? o.from : (inp.max || WP.wallStr(WP.plantNow()).slice(0, 10));
++      var inp = $(p + 'Day'), base = (o.from && o.from === o.to) ? o.from : (inp.getAttribute('data-max') || WP.wallStr(WP.plantNow()).slice(0, 10)), lo = inp.getAttribute('data-min'), hi = inp.getAttribute('data-max');
+       var d = WP.wallStr(dayMs(base) + dir * DAY).slice(0, 10);
+-      if (inp.min && d < inp.min) d = inp.min;
+-      if (inp.max && d > inp.max) d = inp.max;
++      if (lo && d < lo) d = lo;
++      if (hi && d > hi) d = hi;
+       o.from = o.to = d; refresh();
+     }
+     $(p + 'DPrev').addEventListener('click', function () { step(-1); });
+@@ -301,7 +303,8 @@
+   function setBounds() {
+     if (!S.all.length) return;
+     var min = WP.wallStr(S.all[S.all.length - 1].t).slice(0, 10), max = WP.wallStr(Math.max(WP.plantNow(), S.all[0].t)).slice(0, 10);
+-    ['dFrom', 'dTo', 'dDay'].forEach(function (id) { $(id).min = min; $(id).max = max; });
++    /* Only the Previous/Next day buttons stop at the first and last day with data; the date boxes accept any date. */
++    ['dFrom', 'dTo', 'dDay'].forEach(function (id) { $(id).setAttribute('data-min', min); $(id).setAttribute('data-max', max); });
+   }
+ 
+   /* ---------- load ---------- */
+@@ -311,7 +314,9 @@
+     inflight = true;
+     WP.getJSON('/api/dashboard?days=all&area=' + encodeURIComponent(S.area)).then(function (j) {
+       /* S.all = every row of the view, exactly as received; S.rows = only the complete trips (used for the chart and statistics) */
+-      S.all = (j.rows || []).map(WP.mapRow).filter(function (r) { return !isNaN(r.t); }).sort(function (a, b) { return b.t - a.t; });
++      var mapped = (j.rows || []).map(WP.mapRow);
++      S.undated = mapped.filter(function (r) { return isNaN(r.t); }).length;   /* rows with no time of any kind */
++      S.all = mapped.filter(function (r) { return !isNaN(r.t); }).sort(function (a, b) { return b.t - a.t; });
+       S.rows = S.all.filter(function (r) { return r.ok; });
+       lastOk = Date.now();
+       S.prog = j.in_progress || [];
+@@ -717,7 +722,7 @@
+   function renderTable() {
+     var base = tableRange(), rows = filtered();
+     var done = base.filter(function (r) { return r.diff != null; });
+-    $('diffNote').textContent = describe(S.d) + ': ' + base.length + ' trip' + (base.length === 1 ? '' : 's') + ', ' + done.length + ' with a difference, ' + done.filter(function (r) { return !WP.within(r.diff); }).length + ' outside ±' + WP.fmt(WP.cfg.tolerance, 1) + ' MT. Weights in MT; \u2014 means the view has no value yet.';
++    $('diffNote').textContent = describe(S.d) + ': ' + base.length + ' trip' + (base.length === 1 ? '' : 's') + ', ' + done.length + ' with a difference, ' + done.filter(function (r) { return !WP.within(r.diff); }).length + ' outside ±' + WP.fmt(WP.cfg.tolerance, 1) + ' MT. Weights in MT; \u2014 means the view has no value yet.' + (S.undated ? ' ' + S.undated + ' row' + (S.undated === 1 ? '' : 's') + ' in the view ' + (S.undated === 1 ? 'has' : 'have') + ' no date and cannot be listed.' : '');
+     var ts = Array.from(new Set(base.map(function (r) { return r.torp; }))).sort(cmpNat), sel = $('fTorp');
+     sel.innerHTML = '<option value="">All</option>' + ts.map(function (t) { return '<option value="' + esc(t) + '">' + esc(t) + '</option>'; }).join('');
+     sel.value = ts.indexOf(S.t.f.torp) >= 0 ? S.t.f.torp : (S.t.f.torp = '');
+@@ -726,6 +731,7 @@
+       var st = statusOf(r);
+       return '<div class="tr" role="row"><div role="cell">' + WP.dateTimeLabel(r.t) + '</div><div role="cell">' + esc(r.cast) + '</div><div role="cell"><b>' + esc(r.torp) + '</b></div><div role="cell">' + esc(r.area) + '</div><div role="cell">' + r.shift + '</div>' +
+         '<div role="cell" class="r">' + WP.fmt(r.stG) + '</div><div role="cell" class="r">' + WP.fmt(r.inG) + '</div>' +
++        '<div role="cell" class="r">' + WP.fmt(r.stT) + '</div><div role="cell" class="r">' + WP.fmt(r.inT) + '</div>' +
+         '<div role="cell" class="r">' + WP.fmt(r.stN) + '</div><div role="cell" class="r">' + WP.fmt(r.inN) + '</div><div role="cell" class="r">' + (r.diff == null ? '<b>\u2014</b>' : '<b class="' + (WP.within(r.diff) ? 'diff-in' : 'diff-out') + '">' + WP.sgn(r.diff) + '</b>') + '</div><div role="cell">' + WP.pillHtml(st.k, st.t.replace(' tolerance', '')) + '</div></div>';
+     }).join('');
+     $('tEmpty').hidden = rows.length > 0;
+diff --git a/templates/index.html b/templates/index.html
+index 0b911f9..b5040d6 100644
+--- a/templates/index.html
++++ b/templates/index.html
+@@ -164,6 +164,7 @@
+       <div class="tr th" role="row">
+         <div role="columnheader">Weighed</div><div role="columnheader">Cast ID</div><div role="columnheader" class="k">Torpedo</div><div role="columnheader">Area</div><div role="columnheader">Shift</div>
+         <div role="columnheader" class="r">Static gross</div><div role="columnheader" class="r">In-motion gross</div>
++        <div role="columnheader" class="r">Static tare</div><div role="columnheader" class="r">In-motion tare</div>
+         <div role="columnheader" class="r">Static net</div><div role="columnheader" class="r">In-motion net</div><div role="columnheader" class="r k">Difference</div><div role="columnheader">Status</div>
+       </div>
+       <div class="tr tf" role="row">
+@@ -172,7 +173,7 @@
+         <div role="cell"><select id="fTorp" aria-label="Filter by torpedo"><option value="">All</option></select></div>
+         <div role="cell"><select id="fArea" aria-label="Filter by area"><option value="">All</option><option value="BF1">BF1</option><option value="BF2">BF2</option></select></div>
+         <div role="cell"><select id="fShift" aria-label="Filter by shift"><option value="">All</option><option value="A">Shift A</option><option value="B">Shift B</option><option value="C">Shift C</option></select></div>
+-        <div role="cell"></div><div role="cell"></div><div role="cell"></div><div role="cell"></div>
++        <div role="cell"></div><div role="cell"></div><div role="cell"></div><div role="cell"></div><div role="cell"></div><div role="cell"></div>
+         <div role="cell"><select id="fDir" aria-label="Filter by direction of difference"><option value="">All</option><option value="hi">Static higher</option><option value="lo">In-motion higher</option></select></div>
+         <div role="cell"><select id="fStatus" aria-label="Filter by status"><option value="">All</option><option value="out">Outside tolerance</option><option value="in">Inside tolerance</option><option value="inc">Not complete</option></select></div>
+       </div>
