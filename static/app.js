@@ -108,6 +108,9 @@
       stG: num(r.STATIC_GROSS_WT), stT: num(r.STATIC_TARE_WT), stN: stN,
       inG: num(r.IMWB_GROSS_WT), inT: num(r.IMWB_TARE_WT), inN: inN,
       diff: diff, pct: num(r.NET_WT_DIFFERENCE_PCT),
+      /* gross / tare difference = in-motion minus static (same sign as the view's net difference) */
+      gdiff: num(r.IMWB_GROSS_WT) != null && num(r.STATIC_GROSS_WT) != null ? num(r.IMWB_GROSS_WT) - num(r.STATIC_GROSS_WT) : null,
+      tdiff: num(r.IMWB_TARE_WT) != null && num(r.STATIC_TARE_WT) != null ? num(r.IMWB_TARE_WT) - num(r.STATIC_TARE_WT) : null,
       inTime: WP.parseWall(inTimeStr), inTimeStr: inTimeStr,
       pd: WP.prodDateOf(t), shift: WP.shiftOf(t),
       ok: WP.isComplete(r) && diff != null
@@ -221,11 +224,11 @@
   var WP = window.WP, $ = WP.$, esc = WP.esc;
   var DAY = 86400000, PAGE = 10;
   var S = {
-    area: 'ALL', rows: [], all: [], first: true,
+    area: 'ALL', rows: [], all: [], gr: [], tr: [], first: true,
     /* ONE date selection drives the trip cards, the chart, the summary and the table. */
     d: { preset: 'shift', from: '', to: '', mode: 'range', pd: false },
     c: { key: null },
-    g: { type: 'scatter', hi: '', grp: 'day', pinned: null, view: null, note: '' },
+    g: { type: 'scatter', hi: '', grp: 'day', pinned: null, view: null, note: '', measure: 'net' },
     t: { shown: PAGE, f: { cast: '', torp: '', area: '', shift: '', dir: '', status: '', min: 0, sort: 'time' } }
   };
   var PRESET_LABEL = { shift: 'Current shift', day: 'Current production day', '7': 'Last 7 days', '30': 'Last 30 days', all: 'All available data' };
@@ -318,6 +321,8 @@
       S.undated = mapped.filter(function (r) { return isNaN(r.t); }).length;   /* rows with no time of any kind */
       S.all = mapped.filter(function (r) { return !isNaN(r.t); }).sort(function (a, b) { return b.t - a.t; });
       S.rows = S.all.filter(function (r) { return r.ok; });
+      S.gr = S.all.filter(function (r) { return r.gdiff != null; });   /* trips with both gross weights (tare not needed) */
+      S.tr = S.all.filter(function (r) { return r.tdiff != null; });   /* trips with both tare weights */
       lastOk = Date.now();
       S.prog = j.in_progress || [];
       S.dbDown = false;
@@ -408,6 +413,19 @@
 
   /* ---------- summary (follows the chart range) ---------- */
   function chartRows() { return inRange(S.rows, resolve(S.d)); }
+  /* What the chart plots: net, gross or tare difference. The summary and the table stay on net. */
+  var MEAS = {
+    net: { what: 'difference', y: 'Difference (MT)', empty: 'No complete trips in this range',
+      title: ['Distribution of differences', 'Difference per trip', 'Torpedo by torpedo'], note: 'Difference = static net minus in-motion net.' },
+    gdiff: { what: 'gross difference', y: 'Gross difference (MT)', empty: 'No trips with both gross weights in this range',
+      title: ['Distribution of gross differences', 'Gross difference per trip', 'Gross difference, torpedo by torpedo'],
+      note: 'Gross difference = in-motion gross minus static gross (tare not needed). The zone is the net tolerance, for reference.' },
+    tdiff: { what: 'tare difference', y: 'Tare difference (MT)', empty: 'No trips with both tare weights in this range (needs an in-motion tare pass)',
+      title: ['Distribution of tare differences', 'Tare difference per trip', 'Tare difference, torpedo by torpedo'],
+      note: 'Tare difference = in-motion tare minus static tare. The zone is the net tolerance, for reference.' }
+  };
+  function plotRows() { var m = S.g.measure; return inRange(m === 'gdiff' ? S.gr : m === 'tdiff' ? S.tr : S.rows, resolve(S.d)); }
+  function yv(r) { var m = S.g.measure; return m === 'gdiff' ? r.gdiff : m === 'tdiff' ? r.tdiff : r.diff; }
   function renderSummary() {
     var rows = chartRows(), st = WP.stats(rows);
     $('sumSub').textContent = describe(S.d) + ' · tolerance ±' + WP.fmt(WP.cfg.tolerance, 1) + ' MT';
@@ -454,7 +472,7 @@
     var keys = Object.keys(m);
     keys.sort(g === 'shift' ? function (a, b) { return 'CAB'.indexOf(a) - 'CAB'.indexOf(b); } : cmpNat);
     return keys.map(function (k) {
-      var d = m[k].map(function (r) { return r.diff; }).sort(function (a, b) { return a - b; });
+      var d = m[k].map(function (r) { return yv(r); }).sort(function (a, b) { return a - b; });
       var q1 = quant(d, .25), med = quant(d, .5), q3 = quant(d, .75), iqr = q3 - q1;
       var lo = d.filter(function (v) { return v >= q1 - 1.5 * iqr; })[0], hi = d.filter(function (v) { return v <= q3 + 1.5 * iqr; }).pop();
       var out = d.filter(function (v) { return v < lo || v > hi; });
@@ -465,7 +483,7 @@
   function computeFit() {
     var rows = CH.rows, tol = WP.cfg.tolerance, rg = resolve(S.d), box = S.g.type === 'box';
     var lo = -tol * 1.5, hi = tol * 1.5;
-    rows.forEach(function (r) { lo = Math.min(lo, r.diff); hi = Math.max(hi, r.diff); });
+    rows.forEach(function (r) { lo = Math.min(lo, yv(r)); hi = Math.max(hi, yv(r)); });
     var pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
     var x0, x1;
     if (box) { x0 = -0.6; x1 = Math.max(CH.groups.length, 1) - 0.4; }
@@ -483,7 +501,7 @@
   }
   function drawChart() {
     var box = $('plotBox'), g = S.g, tol = WP.cfg.tolerance, isBox = g.type === 'box', isBars = g.type === 'bars';
-    CH.rows = chartRows();
+    CH.rows = plotRows();
     CH.groups = isBox ? grouping(CH.rows) : [];
     CH.fit = computeFit();
     var v = CH.view = g.view || CH.fit, m = CH.m;
@@ -492,7 +510,7 @@
     var sx = function (x) { return m.l + (x - v.x0) / (v.x1 - v.x0) * CH.pw; };
     var sy = function (y) { return m.t + (1 - (y - v.y0) / (v.y1 - v.y0)) * CH.ph; };
     CH.sx = sx; CH.sy = sy;
-    var o = '<svg id="svg" width="' + W + '" height="' + H + '" role="img" aria-label="' + (isBox ? 'Box plot' : g.type === 'bars' ? 'Bar chart' : 'Scatter plot') + ' of difference in MT against ' + (isBox ? 'group' : 'time of weighing') + '. ' + CH.rows.length + ' trips. Use the table below for exact values."><defs><clipPath id="clip"><rect x="' + m.l + '" y="' + m.t + '" width="' + CH.pw + '" height="' + CH.ph + '"/></clipPath></defs>';
+    var o = '<svg id="svg" width="' + W + '" height="' + H + '" role="img" aria-label="' + (isBox ? 'Box plot' : g.type === 'bars' ? 'Bar chart' : 'Scatter plot') + ' of ' + MEAS[g.measure].what + ' in MT against ' + (isBox ? 'group' : 'time of weighing') + '. ' + CH.rows.length + ' trips. Use the table below for exact values."><defs><clipPath id="clip"><rect x="' + m.l + '" y="' + m.t + '" width="' + CH.pw + '" height="' + CH.ph + '"/></clipPath></defs>';
     // y grid + labels
     var yt = niceTicks(v.y0, v.y1, 7);
     yt.ticks.forEach(function (t) {
@@ -513,18 +531,18 @@
       var medGap = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 3600000;
       var barW = Math.max(3, Math.min(18, medGap * CH.pw / (v.x1 - v.x0) * 0.6)), y0 = sy(0);
       CH.rows.forEach(function (r) {
-        var x = sx(r.t), y = sy(r.diff);
+        var x = sx(r.t), y = sy(yv(r));
         if (x < m.l - 10 || x > W - m.r + 10) return;
         CH.pts.push({ r: r, x: x, y: y, y0: y0, bw: barW });
-        o += '<rect class="br ' + (WP.within(r.diff) ? 'in' : 'out') + (g.hi && g.hi !== r.torp ? ' dim' : '') + '" x="' + (x - barW / 2).toFixed(1) + '" y="' + Math.min(y, y0).toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + Math.max(1.5, Math.abs(y - y0)).toFixed(1) + '"/>';
+        o += '<rect class="br ' + (WP.within(yv(r)) ? 'in' : 'out') + (g.hi && g.hi !== r.torp ? ' dim' : '') + '" x="' + (x - barW / 2).toFixed(1) + '" y="' + Math.min(y, y0).toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + Math.max(1.5, Math.abs(y - y0)).toFixed(1) + '"/>';
         if (g.pinned === key(r)) o += '<circle class="ring" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="8"/>';
       });
     } else if (!isBox) {
       CH.rows.forEach(function (r) {
-        var x = sx(r.t), y = sy(r.diff);
+        var x = sx(r.t), y = sy(yv(r));
         if (x < m.l - 8 || x > W - m.r + 8 || y < m.t - 8 || y > m.t + CH.ph + 8) return;
         CH.pts.push({ r: r, x: x, y: y });
-        o += '<circle class="pt ' + (WP.within(r.diff) ? 'in' : 'out') + (g.hi && g.hi !== r.torp ? ' dim' : '') + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="5"/>';
+        o += '<circle class="pt ' + (WP.within(yv(r)) ? 'in' : 'out') + (g.hi && g.hi !== r.torp ? ' dim' : '') + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="5"/>';
         if (g.pinned === key(r)) o += '<circle class="ring" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="9"/>';
       });
     } else {
@@ -563,8 +581,8 @@
     }
     var xtitle = isBox ? 'Group: ' + ({ day: 'production day', shift: 'shift', hour: 'hour of day', torp: 'torpedo', area: 'area' }[effGrp()]) : 'Time of weighing (IST)';
     o += '<text class="axt" x="' + (m.l + CH.pw / 2) + '" y="' + (H - 6) + '" text-anchor="middle">' + xtitle + '</text>';
-    o += '<text class="axt" transform="translate(14 ' + (m.t + CH.ph / 2) + ') rotate(-90)" text-anchor="middle">Difference (MT)</text>';
-    if (!CH.rows.length) o += '<text class="ax" x="' + (m.l + CH.pw / 2) + '" y="' + (m.t + CH.ph / 2 - 24) + '" text-anchor="middle" style="font-size:13px">No complete trips in this range</text>';
+    o += '<text class="axt" transform="translate(14 ' + (m.t + CH.ph / 2) + ') rotate(-90)" text-anchor="middle">' + MEAS[g.measure].y + '</text>';
+    if (!CH.rows.length) o += '<text class="ax" x="' + (m.l + CH.pw / 2) + '" y="' + (m.t + CH.ph / 2 - 24) + '" text-anchor="middle" style="font-size:13px">' + MEAS[g.measure].empty + '</text>';
     o += '</svg>';
     box.innerHTML = o;
     CH.svg = $('svg');
@@ -574,8 +592,8 @@
     }
   }
   function renderChart() {
-    var g = S.g, isBox = g.type === 'box', rows = chartRows(), tol = WP.cfg.tolerance;
-    $('chartTitle').textContent = isBox ? 'Distribution of differences' : g.type === 'bars' ? 'Difference per trip' : 'Torpedo by torpedo';
+    var g = S.g, isBox = g.type === 'box', rows = plotRows(), tol = WP.cfg.tolerance;
+    $('chartTitle').textContent = MEAS[g.measure].title[isBox ? 0 : g.type === 'bars' ? 1 : 2];
     $('chartSub').textContent = describe(S.d) + ' · ' + rows.length + ' trip' + (rows.length === 1 ? '' : 's') + (isBox ? '. Hover a box for its statistics.' : '. Hover a ' + (g.type === 'bars' ? 'bar' : 'dot') + ' for details, select it to pin them.');
     $('legend').innerHTML = (isBox
       ? '<span><i class="sw" style="background:var(--neu-bg);border:1.5px solid var(--blue)"></i>Middle 50% (box)</span><span><i style="background:var(--ink);width:14px;height:3px;border-radius:0"></i>Median</span><span><i style="background:var(--ember)"></i>Outlier</span>'
@@ -586,7 +604,7 @@
     sel.innerHTML = '<option value="">All</option>' + torps.map(function (t) { return '<option value="' + esc(t) + '">' + esc(t) + '</option>'; }).join('');
     if (torps.indexOf(g.hi) < 0) g.hi = ''; sel.value = g.hi;
     $('grpSel').value = effGrp();
-    $('chartNote').textContent = 'Scroll to zoom, Shift+scroll to zoom one axis, drag to pan, double-click to reset. Difference = static net minus in-motion net.';
+    $('chartNote').textContent = 'Scroll to zoom, Shift+scroll to zoom one axis, drag to pan, double-click to reset. ' + MEAS[g.measure].note;
     drawChart();
   }
   function setView(v) { S.g.view = v; drawChart(); }
@@ -599,6 +617,10 @@
     setView({ x0: nx0, x1: nx1, y0: ny0, y1: ny1 });
   }
   function tipHtml(r) {
+    if (S.g.measure !== 'net') {
+      var gm = S.g.measure === 'gdiff', nm = gm ? 'gross' : 'tare';
+      return '<b>Torpedo ' + esc(r.torp) + '</b> · Cast ' + esc(r.cast) + '<br>' + WP.dateTimeLabel(r.t) + ' IST<br>In-motion ' + nm + ' ' + WP.mt(gm ? r.inG : r.inT) + ' · Static ' + nm + ' ' + WP.mt(gm ? r.stG : r.stT) + '<br>' + (gm ? 'Gross' : 'Tare') + ' difference <b>' + WP.sgn(yv(r)) + ' MT</b>';
+    }
     var st = statusOf(r.diff);
     return '<b>Torpedo ' + esc(r.torp) + '</b> · Cast ' + esc(r.cast) + '<br>' + WP.dateTimeLabel(r.t) + ' IST<br>In-motion ' + WP.mt(r.inN) + ' · Static ' + WP.mt(r.stN) + '<br>Difference <b>' + WP.sgn(r.diff) + ' MT</b> (' + st.t.toLowerCase() + ')';
   }
@@ -611,8 +633,11 @@
     el.className = 'pop'; el.id = 'pop'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Trip details');
     el.innerHTML = '<button type="button" class="x" aria-label="Close">×</button><h4>Torpedo ' + esc(r.torp) + '</h4>' +
       '<div class="kv"><span>Cast ID</span><b>' + esc(r.cast) + '</b></div><div class="kv"><span>Weighed</span><b>' + WP.dateTimeLabel(r.t) + '</b></div>' +
-      '<div class="kv"><span>In-motion net</span><b>' + WP.mt(r.inN) + '</b></div><div class="kv"><span>Static net</span><b>' + WP.mt(r.stN) + '</b></div>' +
-      '<div class="kv"><span>Difference</span><b class="' + (WP.within(r.diff) ? 'ok' : 'bad') + '">' + WP.sgn(r.diff) + ' MT</b></div><div style="margin-top:8px">' + WP.pillHtml(st.k, st.t) + '</div>';
+      (S.g.measure === 'net' ? ('<div class="kv"><span>In-motion net</span><b>' + WP.mt(r.inN) + '</b></div><div class="kv"><span>Static net</span><b>' + WP.mt(r.stN) + '</b></div>' +
+      '<div class="kv"><span>Difference</span><b class="' + (WP.within(r.diff) ? 'ok' : 'bad') + '">' + WP.sgn(r.diff) + ' MT</b></div><div style="margin-top:8px">' + WP.pillHtml(st.k, st.t) + '</div>') :
+      (S.g.measure === 'gdiff'
+        ? '<div class="kv"><span>In-motion gross</span><b>' + WP.mt(r.inG) + '</b></div><div class="kv"><span>Static gross</span><b>' + WP.mt(r.stG) + '</b></div><div class="kv"><span>Gross difference</span><b>' + WP.sgn(r.gdiff) + ' MT</b></div>'
+        : '<div class="kv"><span>In-motion tare</span><b>' + WP.mt(r.inT) + '</b></div><div class="kv"><span>Static tare</span><b>' + WP.mt(r.stT) + '</b></div><div class="kv"><span>Tare difference</span><b>' + WP.sgn(r.tdiff) + ' MT</b></div>'));
     box.appendChild(el);
     var left = pt.x + 16; if (left + 250 > CH.W) left = pt.x - 266;
     el.style.left = Math.max(4, left) + 'px'; el.style.top = Math.max(4, Math.min(pt.y - 20, CH.H - el.offsetHeight - 4)) + 'px';
@@ -692,6 +717,7 @@
     $('hiSel').addEventListener('change', function (e) { S.g.hi = e.target.value; drawChart(); });
     $('grpSel').addEventListener('change', function (e) { S.g.grp = e.target.value; S.g.view = null; renderChart(); });
     WP.seg('typeSeg', function (v) { S.g.type = v; S.g.view = null; S.g.pinned = null; CH.hov = undefined; renderChart(); });
+    WP.seg('measureSeg', function (v) { S.g.measure = v; S.g.view = null; S.g.pinned = null; CH.hov = undefined; renderChart(); });
   }
 
   /* ---------- table ---------- */

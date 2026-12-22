@@ -100,10 +100,17 @@
   <article class="card chart-card">
     <div class="head">
       <h2 class="ct" id="chartTitle">Torpedo by torpedo</h2>
+      <div class="chart-modes">
+      <div class="seg" id="measureSeg" role="group" aria-label="Difference plotted">
+        <button type="button" data-v="net" aria-pressed="true">Net difference</button>
+        <button type="button" data-v="gdiff" aria-pressed="false">Gross difference</button>
+        <button type="button" data-v="tdiff" aria-pressed="false">Tare difference</button>
+      </div>
       <div class="seg" id="typeSeg" role="group" aria-label="Chart type">
         <button type="button" data-v="scatter" aria-pressed="true">Dots</button>
         <button type="button" data-v="bars" aria-pressed="false">Bars</button>
         <button type="button" data-v="box" aria-pressed="false">Box plot</button>
+      </div>
       </div>
     </div>
     <p class="sub" id="chartSub"></p>

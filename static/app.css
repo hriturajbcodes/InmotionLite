@@ -189,6 +189,7 @@ input[type=date]{min-height:32px;padding:0 8px;border:1px solid var(--line3);bor
 .pt.out{fill:var(--ember)}
 .pt{stroke:var(--card);stroke-width:1.5}
 .pt.dim{opacity:.2}
+.chart-modes{display:flex;flex-wrap:wrap;gap:8px}
 .ring{fill:none;stroke:var(--ink);stroke-width:2}
 .bx{fill:var(--neu-bg);stroke:var(--blue);stroke-width:1.5}
 .bx.hov{fill:var(--blue);fill-opacity:.25}
