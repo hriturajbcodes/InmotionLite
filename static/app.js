@@ -311,15 +311,28 @@
   }
 
   /* ---------- load ---------- */
-  var inflight = false, lastOk = 0;
-  function load() {
+  var inflight = false, lastOk = 0, fullArea = null;
+  /* load()      = the history (the server starts it at HISTORY_START, 1 Nov), loaded once: first load and area change
+     load(true)  = fast poll: only the current production cycle (yesterday 22:00 to today 22:00), merged into what is shown */
+  function load(light) {
     if (inflight) return;
+    var area = S.area;
+    light = !!light && fullArea === area;
     inflight = true;
-    WP.getJSON('/api/dashboard?days=all&area=' + encodeURIComponent(S.area)).then(function (j) {
+    WP.getJSON('/api/dashboard?' + (light ? 'light=1' : 'days=all') + '&area=' + encodeURIComponent(area)).then(function (j) {
       /* S.all = every row of the view, exactly as received; S.rows = only the complete trips (used for the chart and statistics) */
+      if (area !== S.area) return;   /* the area was switched while this was loading */
       var mapped = (j.rows || []).map(WP.mapRow);
-      S.undated = mapped.filter(function (r) { return isNaN(r.t); }).length;   /* rows with no time of any kind */
-      S.all = mapped.filter(function (r) { return !isNaN(r.t); }).sort(function (a, b) { return b.t - a.t; });
+      var fresh = mapped.filter(function (r) { return !isNaN(r.t); });
+      if (light) {
+        var seen = {};
+        fresh.forEach(function (r) { seen[key(r)] = true; });
+        S.all = S.all.filter(function (r) { return !seen[key(r)]; }).concat(fresh).sort(function (a, b) { return b.t - a.t; });
+      } else {
+        S.undated = mapped.length - fresh.length;   /* rows with no time of any kind */
+        S.all = fresh.sort(function (a, b) { return b.t - a.t; });
+        fullArea = area;
+      }
       S.rows = S.all.filter(function (r) { return r.ok; });
       S.gr = S.all.filter(function (r) { return r.gdiff != null; });   /* trips with both gross weights (tare not needed) */
       S.tr = S.all.filter(function (r) { return r.tdiff != null; });   /* trips with both tare weights */
@@ -372,7 +385,9 @@
   }
 
   /* ---------- latest trip cards ---------- */
-  function cardRows() { return inRange(S.all, resolve(S.d)); }
+/* Cards browse trips where the in-motion gross has appeared (that means the trip is matched), newest first.
+     Tare / net may still be pending; those show as dashes. */
+  function cardRows() { return inRange(S.all.filter(function (r) { return r.inG != null; }), resolve(S.d)); }
   function renderCards() {
     var list = cardRows(), idx = 0;
     if (S.c.key) { idx = list.findIndex(function (r) { return key(r) === S.c.key; }); if (idx < 0) { idx = 0; S.c.key = null; } }
@@ -384,10 +399,10 @@
     if (!r) {
       ['lCast', 'lTorp', 'lArea', 'lIG', 'lIT', 'lIN', 'lSG', 'lST', 'lSN', 'nIN', 'nSN', 'nD'].forEach(function (i) { set(i, '—'); });
       set('lITime', 'Weighed at —'); set('lSTime', 'Weighed at —');
-      set('latestSub', S.all.length ? 'No trips in the selected period' : 'No trips yet'); $('nD').className = 'strong'; return;
+      set('latestSub', S.all.some(function (x) { return x.inG != null; }) ? 'No matched trips in the selected period' : 'No matched trips yet'); $('nD').className = 'strong'; return;
     }
     var inP = (S.d.from || S.d.to || S.d.preset !== 'all') ? ' in the selected period' : '';
-    var label = idx === 0 ? 'Latest trip' + inP : 'Trip ' + (idx + 1) + ' of ' + list.length + inP;
+    var label = idx === 0 ? 'Latest matched trip' + inP : 'Matched trip ' + (idx + 1) + ' of ' + list.length + inP;
     set('latestSub', label + ', recorded ' + WP.dateTimeLabel(r.t) + ' IST' + (r.ok ? '' : ' · ' + statusOf(r).t));
     set('lCast', r.cast); set('lTorp', r.torp); set('lArea', r.area);
     set('lITime', 'Weighed ' + (isNaN(r.inTime) ? '—' : WP.dateTimeLabel(r.inTime)) + ' IST');
@@ -830,7 +845,8 @@
     wireDate('d', S.d, 'dPresetSeg', datePicked);
     syncRange(S.d, 'dPresetSeg', 'dFrom', 'dTo');
     renderAll(); load();
-    setInterval(load, 5000);
+    /* every 5 s: fast poll of the current production cycle (the history is loaded only once, above) */
+    setInterval(function () { load(true); }, 5000);
   });
 })();
 

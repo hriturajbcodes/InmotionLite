@@ -474,7 +474,7 @@ class DatabaseOutageTests(LiveDbCase):
         r = self.c.get("/api/dashboard?days=99999999999999999999")
         self.assertEqual(r.status_code, 200, "a silly 'days' value must not look like a database outage")
         params = [q[1] for q in self.fake.queries]
-        self.assertIn([36500], params)
+        self.assertIn(36500, [ps[0] for ps in params if ps])   # first param is days; the last is the history start
         self.assertTrue(all(abs(p) <= 36500 for ps in params for p in ps if isinstance(p, int)))
 
     def test_junk_days_value_means_no_date_filter(self):

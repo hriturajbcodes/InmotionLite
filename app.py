@@ -879,7 +879,16 @@ def generate_sample_dataset():
     return records
 
 
-def fetch_dashboard_rows(area=None, days=None, limit=None):
+def _history_start():
+    """Oldest date the dashboard reads (env HISTORY_START, default 1 Nov 2026). Nothing earlier is fetched."""
+    raw = os.environ.get("HISTORY_START", "2026-11-01")
+    try:
+        return datetime.datetime.fromisoformat(raw).replace(tzinfo=None)
+    except ValueError:
+        return datetime.datetime(2026, 11, 1)
+
+
+def fetch_dashboard_rows(area=None, days=None, limit=None, since=None):
     """Queries dbo.dashboard.
 
     Simulated demo data is used ONLY when no database is configured (IMWB_SERVER
@@ -888,6 +897,9 @@ def fetch_dashboard_rows(area=None, days=None, limit=None):
     """
     global LAST_DB_ERROR
     d_int = _days_to_int(days)
+    lower = _history_start()                                   # never read data older than this
+    if since is not None:
+        lower = max(lower, since.replace(tzinfo=None))
     conn = None
     try:
         conn = get_db_connection()
@@ -901,6 +913,8 @@ def fetch_dashboard_rows(area=None, days=None, limit=None):
             if d_int is not None:
                 query += " AND STATIC_RECORD_TIME >= DATEADD(day, -?, GETDATE())"
                 params.append(d_int)
+            query += " AND STATIC_RECORD_TIME >= ?"
+            params.append(lower)
             query += " ORDER BY STATIC_RECORD_TIME DESC, STATIC_SOURCE_ID DESC"
             cursor.execute(query, params)
             columns = [column[0] for column in cursor.description]
@@ -940,6 +954,7 @@ def fetch_dashboard_rows(area=None, days=None, limit=None):
             r for r in data
             if datetime.datetime.fromisoformat(r["STATIC_RECORD_TIME"]).replace(tzinfo=PLANT_TZ) >= cutoff
         ]
+    data = [r for r in data if datetime.datetime.fromisoformat(r["STATIC_RECORD_TIME"]).replace(tzinfo=None) >= lower]
     if limit:
         data = data[:limit]
     return data
@@ -1444,6 +1459,21 @@ def api_dashboard():
     area = request.args.get("area", "ALL")
     days = request.args.get("days", "7")
     chart_count = request.args.get("chart_count", "10")
+
+    # light=1: the Overview page's fast poll. Only the CURRENT PRODUCTION CYCLE (yesterday 22:00 to
+    # today 22:00 plant time) plus the in-progress list, without the full-history query below,
+    # so new in-motion passes show up within seconds. The history itself is loaded once by the page.
+    if request.args.get("light") == "1":
+        prod_date, _ = get_production_date_and_shift(datetime.datetime.now(PLANT_TZ))
+        cycle_start, _ = get_production_window_bounds(prod_date)
+        cycle_rows = fetch_dashboard_rows(area=area, days="all", since=cycle_start)
+        return jsonify({
+            "rows": cycle_rows,
+            "in_progress": _in_progress_trips(cycle_rows),
+            "returned_records": len(cycle_rows),
+            "truncated": False,
+            "light": True
+        })
 
     all_rows = fetch_dashboard_rows(area=area, days=days)
     all_matched = [r for r in all_rows if is_complete_matched(r)]
