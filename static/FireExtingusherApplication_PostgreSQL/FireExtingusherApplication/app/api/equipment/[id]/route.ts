@@ -1,6 +1,0 @@
-import { NextResponse } from 'next/server';
-import { currentUser } from '@/lib/auth'; import { pool } from '@/lib/db';
-export async function PATCH(req:Request,{params}:{params:Promise<{id:string}>}) {
- const user=await currentUser(); if(!user)return NextResponse.json({error:'Authentication required'},{status:401}); if(!['admin','supervisor'].includes(user.role))return NextResponse.json({error:'Not authorized'},{status:403});
- try {const {id}=await params; const body=await req.json(); const allowed=['name','category','plant','area','manufacturer','model','serial_number','location','criticality','responsible_team','installation_date','maintenance_interval_days','standard_tasks','next_maintenance_date','status']; const entries=Object.entries(body).filter(([key])=>allowed.includes(key)); if(!entries.length)return NextResponse.json({error:'No valid changes'},{status:400}); const result=await pool.query('UPDATE equipment SET '+entries.map(([key],i)=>key+'=$'+(i+1)).join(',')+' WHERE id=$'+(entries.length+1)+' RETURNING *',[...entries.map(([,v])=>v),id]); if(!result.rows.length)return NextResponse.json({error:'Equipment not found'},{status:404}); return NextResponse.json({equipment:result.rows[0]});}catch(e){console.error(e);return NextResponse.json({error:'Unable to update equipment'},{status:400});}
-}
