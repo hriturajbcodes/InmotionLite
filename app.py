@@ -778,12 +778,12 @@ def _in_progress_trips(rows, now=None, limit=12):
     except ValueError:
         hours = 24.0
     now = now or datetime.datetime.now(PLANT_TZ)
-    keep = ("STATIC_SOURCE", "STATIC_SOURCE_ID", "BFCASTID", "TORPEDO_NO", "MATCH_STATUS", "STATIC_RECORD_TIME",
+    keep = ("STATIC_SOURCE", "STATIC_SOURCE_ID", "BFCASTID", "TORPEDO_NO", "MATCH_STATUS", "STATIC_RECORD_TIME", "STATIC_TARE_WT",
             "STATIC_GROSS_WT", "STATIC_GROSS_TIME", "IMWB_GROSS_WT", "IMWB_GROSS_TIME")
     found = []
     for r in rows:
         status = r.get("MATCH_STATUS")
-        if status == "MATCHED" or r.get("STATIC_DELETE_FLAG") in (1, True, "1"):
+        if status in ("MATCHED", "IMWB_UNMATCHED") or r.get("STATIC_DELETE_FLAG") in (1, True, "1"):
             continue
         times = []
         for f in ("STATIC_GROSS_TIME", "IMWB_GROSS_TIME", "STATIC_RECORD_TIME"):
@@ -908,14 +908,19 @@ def fetch_dashboard_rows(area=None, days=None, limit=None, since=None):
             query = "SELECT * FROM dbo.dashboard WHERE 1=1"
             params = []
             if area and area.upper() in ("BF1", "BF2"):
-                query += " AND STATIC_SOURCE = ?"
+                # also keep rows with no area: an in-motion pass that has no static record yet belongs to neither
+                query += " AND (STATIC_SOURCE = ? OR STATIC_SOURCE IS NULL)"
                 params.append(area.upper())
             if d_int is not None:
-                query += " AND STATIC_RECORD_TIME >= DATEADD(day, -?, GETDATE())"
+                query += " AND COALESCE(STATIC_RECORD_TIME, IMWB_GROSS_TIME) >= DATEADD(day, -?, GETDATE())"
                 params.append(d_int)
-            query += " AND STATIC_RECORD_TIME >= ?"
-            params.append(lower)
-            query += " ORDER BY STATIC_RECORD_TIME DESC, STATIC_SOURCE_ID DESC"
+            # A row is read if ANY of its times is on or after the lower bound. An in-motion-only row has no static
+            # times (they are NULL), and a trip recorded earlier can still be weighed later, so the record time alone
+            # must not decide it.
+            query += (" AND (STATIC_RECORD_TIME >= ? OR STATIC_GROSS_TIME >= ? OR STATIC_TARE_TIME >= ?"
+                      " OR IMWB_GROSS_TIME >= ? OR IMWB_TARE_TIME >= ?)")
+            params.extend([lower] * 5)
+            query += " ORDER BY COALESCE(STATIC_RECORD_TIME, IMWB_GROSS_TIME) DESC, STATIC_SOURCE_ID DESC"
             cursor.execute(query, params)
             columns = [column[0] for column in cursor.description]
             raw_rows = cursor.fetchall()
@@ -1452,6 +1457,72 @@ def favicon():
     return "", 204
 
 
+IMWB_GROSS_OFFSET = float(os.environ.get("IMWB_GROSS_OFFSET", "6.3"))   # MT taken off the in-motion gross (same as the view)
+
+
+def fetch_unmatched_imwb(rows, since):
+    """In-motion passes that are in NO row of the dashboard view, built straight from dbo.vw_IMWB_WEIGHMENT.
+
+    The view only lists a pass when a static record claims it (or, for a gross pass, while it is still
+    waiting for one). Passes it never lists - unreadable torpedo number, a tare pass with no static tare,
+    an older pass of the same torpedo, a gross pass that no static record ever claimed - would be skipped
+    silently. They are returned here as rows with MATCH_STATUS 'IMWB_UNMATCHED' so nothing is skipped.
+    A failure here must never break the dashboard, so it just returns no rows.
+    """
+    if not IMWB_SERVER or not PYODBC_AVAILABLE:
+        return []
+    known = set()
+    for r in rows:
+        for f in ("IMWB_GROSS_LOAD_ID", "IMWB_TARE_LOAD_ID"):
+            if r.get(f) is not None:
+                known.add(r[f])
+    conn = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT load_id, entry_time, direction, dynamic_weight, torpedo_no "
+                       "FROM dbo.vw_IMWB_WEIGHMENT WHERE entry_time >= ? ORDER BY entry_time DESC",
+                       [since.replace(tzinfo=None)])
+        out = []
+        for load_id, entry_time, direction, weight, torpedo in cursor.fetchall():
+            if load_id in known or entry_time is None:
+                continue
+            d = str(direction or "")
+            gross = "Steel Meting Point" in d or "Steel Melting Point" in d or "Steel Metling Point" in d
+            if not gross and "Blast Furnace" not in d:
+                continue                       # a direction we cannot classify as gross or tare
+            raw = str(torpedo).strip() if torpedo is not None else ""
+            try:
+                tno = str(int(raw))
+            except ValueError:
+                tno = raw or "?"               # '?' = the OCR gave no number
+            w = serialize_val(weight)
+            if gross and isinstance(w, (int, float)):
+                w = round(w - IMWB_GROSS_OFFSET, 2)
+            row = {k: None for k in ("STATIC_SOURCE", "STATIC_SOURCE_ID", "BFCASTID", "STATIC_GROSS_WT", "STATIC_GROSS_TIME",
+                                     "STATIC_TARE_WT", "STATIC_TARE_TIME", "STATIC_NET_WT", "STATIC_RECORD_TIME",
+                                     "STATIC_DELETE_FLAG", "IMWB_GROSS_LOAD_ID", "IMWB_GROSS_TIME", "IMWB_GROSS_WT",
+                                     "IMWB_TARE_LOAD_ID", "IMWB_TARE_TIME", "IMWB_TARE_WT", "IMWB_NET_WT",
+                                     "NET_WT_DIFFERENCE", "NET_WT_DIFFERENCE_PCT")}
+            row["TORPEDO_NO"] = tno
+            row["MATCH_STATUS"] = "IMWB_UNMATCHED"
+            side = "GROSS" if gross else "TARE"
+            row["IMWB_%s_LOAD_ID" % side] = load_id
+            row["IMWB_%s_TIME" % side] = serialize_val(entry_time)
+            row["IMWB_%s_WT" % side] = w
+            out.append(row)
+        return out
+    except Exception as e:
+        logger.error(f"Unmatched in-motion passes could not be read: {e}")
+        return []
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
 @app.route("/api/dashboard")
 @cached_view
 @db_guard
@@ -1466,17 +1537,28 @@ def api_dashboard():
     if request.args.get("light") == "1":
         prod_date, _ = get_production_date_and_shift(datetime.datetime.now(PLANT_TZ))
         cycle_start, _ = get_production_window_bounds(prod_date)
-        cycle_rows = fetch_dashboard_rows(area=area, days="all", since=cycle_start)
+        # 3 h of overlap before the cycle start: a trip started before 22:00 and finished after it, and an in-motion
+        # pass still waiting for its static weighment, keep updating across the 22:00 change.
+        poll_start = cycle_start - datetime.timedelta(hours=3)
+        cycle_rows = fetch_dashboard_rows(area=area, days="all", since=poll_start)
+        extra = fetch_unmatched_imwb(cycle_rows, poll_start) if area.upper() == "ALL" else []
         return jsonify({
-            "rows": cycle_rows,
+            "rows": cycle_rows + extra,
             "in_progress": _in_progress_trips(cycle_rows),
             "returned_records": len(cycle_rows),
             "truncated": False,
-            "light": True
+            "light": True,
+            "since": poll_start.strftime("%Y-%m-%d %H:%M:%S")
         })
 
     all_rows = fetch_dashboard_rows(area=area, days=days)
     all_matched = [r for r in all_rows if is_complete_matched(r)]
+
+    # in-motion passes that are in no row of the view (never counted in the summary / chart)
+    since_um = _history_start()
+    if _days_to_int(days) is not None:
+        since_um = max(since_um, datetime.datetime.now(PLANT_TZ).replace(tzinfo=None) - datetime.timedelta(days=_days_to_int(days)))
+    extra_unmatched = fetch_unmatched_imwb(all_rows, since_um) if area.upper() == "ALL" else []
 
     # Latest Complete Matched Trip (Card 1 rule: newest complete matched trip)
     latest_matched = all_matched[0] if all_matched else None
@@ -1520,7 +1602,7 @@ def api_dashboard():
     return jsonify({
         "summary": summary,
         "chart_data": chart_data,
-        "rows": all_rows,
+        "rows": all_rows + extra_unmatched,
         "in_progress": _in_progress_trips(all_rows),
         "returned_records": len(all_rows),
         "truncated": False

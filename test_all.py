@@ -429,7 +429,7 @@ class DatabaseOutageTests(LiveDbCase):
         time.sleep(0.4)
         self.fake.down = False
         self.assertEqual(self.c.get("/api/dashboard?days=all").status_code, 200)
-        self.assertEqual(self.fake.connects, 2)
+        self.assertEqual(self.fake.connects, 3)   # failed attempt + dashboard rows + unmatched in-motion passes
 
     def test_a_crowd_during_a_slow_outage_makes_one_attempt(self):
         self.fake.down = True

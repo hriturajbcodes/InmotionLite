@@ -85,6 +85,17 @@
   var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   WP.dayLabel = function (ms) { var d = new Date(ms); return d.getUTCDate() + ' ' + MON[d.getUTCMonth()]; };
   WP.dateTimeLabel = function (ms) { return WP.dayLabel(ms) + ', ' + WP.hhmm(ms); };
+  /* A row with no gross, tare or net weight at all (static or in-motion) whose time is more than WP.STALE_EMPTY_MS old is
+     an abandoned placeholder (a static record nobody weighed): it is not shown. Change the 2 to change the limit (hours). */
+  WP.STALE_EMPTY_MS = 2 * 3600000;
+  var WEIGHT_FIELDS = ['STATIC_GROSS_WT', 'STATIC_TARE_WT', 'STATIC_NET_WT', 'IMWB_GROSS_WT', 'IMWB_TARE_WT', 'IMWB_NET_WT'];
+  var TIME_FIELDS = ['STATIC_RECORD_TIME', 'STATIC_GROSS_TIME', 'STATIC_TARE_TIME', 'IMWB_GROSS_TIME', 'IMWB_TARE_TIME'];
+  WP.isStaleEmpty = function (r) {
+    var x = r.raw || {}, t = r.t;   /* r.t = the row's own time (what the table shows) */
+    if (WEIGHT_FIELDS.some(function (f) { return x[f] != null && x[f] !== ''; })) return false;
+    if (t == null || isNaN(t)) { t = -Infinity; TIME_FIELDS.forEach(function (f) { var v = WP.parseWall(x[f]); if (!isNaN(v) && v > t) t = v; }); }
+    return t !== -Infinity && WP.plantNow() - t > WP.STALE_EMPTY_MS;
+  };
   WP.pdLabel = function (pd) { return WP.dayLabel(WP.parseWall(pd + ' 00:00:00')); };
 
   /* ---------- row mapping and stats ---------- */
@@ -223,10 +234,11 @@
   if (!(document.body.getAttribute('data-page') === 'index')) return;
   var WP = window.WP, $ = WP.$, esc = WP.esc;
   var DAY = 86400000, PAGE = 10;
+  var PD0 = WP.prodDateOf(WP.plantNow());   /* current production day: yesterday 22:00 to today 22:00 */
   var S = {
     area: 'ALL', rows: [], all: [], gr: [], tr: [], first: true,
     /* ONE date selection drives the trip cards, the chart, the summary and the table. */
-    d: { preset: 'shift', from: '', to: '', mode: 'range', pd: false },
+    d: { preset: 'day', from: PD0, to: PD0, mode: 'day', pd: true, auto: true },
     c: { key: null },
     g: { type: 'scatter', hi: '', grp: 'day', pinned: null, view: null, note: '', measure: 'net' },
     t: { shown: PAGE, f: { cast: '', torp: '', area: '', shift: '', dir: '', status: '', min: 0, sort: 'time' } }
@@ -234,10 +246,24 @@
   var PRESET_LABEL = { shift: 'Current shift', day: 'Current production day', '7': 'Last 7 days', '30': 'Last 30 days', all: 'All available data' };
 
   function key(r) { return r.cast + '|' + r.torp + '|' + r.ts; }
-  var STATUS_LABEL = { GROSS_ONLY: 'Waiting for in-motion tare', TARE_ONLY: 'In-motion tare only', PENDING: 'No in-motion match yet', MATCHED: 'Matched' };
+  var STATUS_LABEL = { GROSS_ONLY: 'Waiting for in-motion tare', TARE_ONLY: 'In-motion tare only', PENDING: 'No in-motion match yet', IMWB_ONLY: 'In-motion only, waiting for static', IMWB_UNMATCHED: 'In-motion only, no static match', MATCHED: 'Matched' };
+  /* What an unfinished trip is waiting for, from the weights it already has (static side first, then in-motion). */
+  function waitingText(r, m) {
+    if (m === 'MATCHED') return '';
+    if (r.stG == null && r.stT == null && r.stN == null) {   /* nothing from the static side yet */
+      if (m === 'IMWB_UNMATCHED') return r.inG != null ? 'No static gross match' : 'No static tare match';
+      return r.inG != null ? 'Waiting for static gross' : '';
+    }
+    if (r.inG == null) return 'Waiting for in-motion gross';
+    if (r.stT == null) return 'Waiting for static tare';
+    if (r.inT == null) return 'Waiting for in-motion tare';
+    return '';
+  }
   function statusOf(r) {
     if (r.diff != null) return WP.within(r.diff) ? { k: 'ok', t: 'Inside tolerance' } : { k: 'bad', t: 'Outside tolerance' };
     var m = r.raw && r.raw.MATCH_STATUS;
+    var w = r.raw ? waitingText(r, m) : '';
+    if (w) return { k: m === 'PENDING' ? 'neu' : 'warn', t: w };
     return { k: m === 'PENDING' ? 'neu' : 'warn', t: STATUS_LABEL[m] || m || 'Incomplete' };
   }
   function dayMs(s) { return WP.parseWall(s + ' 00:00:00'); }
@@ -256,7 +282,9 @@
       default: return { from: -Infinity, to: Infinity };
     }
   }
-  function inRange(rows, rg) { return rows.filter(function (r) { return r.t >= rg.from && r.t < rg.to; }); }
+  /* A finished trip belongs to the period of its record time (the figures stay as they were). A trip still in progress belongs to
+     the period of its latest weighing, so a trip recorded earlier but weighed in this shift / day is not hidden. */
+  function inRange(rows, rg) { return rows.filter(function (r) { if (WP.isStaleEmpty(r)) return false; var t = r.ok ? r.t : lastTime(r); return t >= rg.from && t < rg.to; }); }
   function describe(o) {
     if (o.from && o.from === o.to) return o.pd ? 'Production day ' + WP.dayLabel(dayMs(o.from)) + ' (22:00 to 22:00)' : WP.dayLabel(dayMs(o.from)) + ' (full day)';
     if (o.from || o.to) {
@@ -327,7 +355,8 @@
       if (light) {
         var seen = {};
         fresh.forEach(function (r) { seen[key(r)] = true; });
-        S.all = S.all.filter(function (r) { return !seen[key(r)]; }).concat(fresh).sort(function (a, b) { return b.t - a.t; });
+        var cut = j.since ? WP.parseWall(j.since) : NaN;   /* start of the polled window: everything inside it is replaced */
+        S.all = S.all.filter(function (r) { return !seen[key(r)] && !(r.t >= cut) && r.raw.MATCH_STATUS !== 'IMWB_ONLY'; }).concat(fresh).sort(function (a, b) { return b.t - a.t; });
       } else {
         S.undated = mapped.length - fresh.length;   /* rows with no time of any kind */
         S.all = fresh.sort(function (a, b) { return b.t - a.t; });
@@ -339,6 +368,10 @@
       lastOk = Date.now();
       S.prog = j.in_progress || [];
       S.dbDown = false;
+      if (S.d.auto) {   /* untouched default: move to the new production day after 22:00 */
+        var pdNow = WP.prodDateOf(WP.plantNow());
+        if (S.d.from !== pdNow) { S.d.from = S.d.to = pdNow; syncRange(S.d, 'dPresetSeg', 'dFrom', 'dTo'); }
+      }
       WP.setLive(true, 'Live · updated ' + WP.hhmm(WP.plantNow()) + ' IST');
       if (S.first) {
         S.first = false;
@@ -362,13 +395,18 @@
   }
 
   /* ---------- in-progress strip: started but not finished trips ---------- */
-  var PROG_LABEL = { GROSS_ONLY: 'Waiting for tare', PENDING: 'Waiting for match' };
+  var PROG_LABEL = { GROSS_ONLY: 'Waiting for static tare', IMWB_ONLY: 'Waiting for static gross', PENDING: 'Waiting for in-motion gross' };
+  function progLabel(r) { return r.MATCH_STATUS === 'GROSS_ONLY' && r.STATIC_TARE_WT != null ? 'Waiting for in-motion tare' : (PROG_LABEL[r.MATCH_STATUS] || r.MATCH_STATUS || 'In progress'); }
   function ageText(ms) {
     var m = Math.max(0, Math.round(ms / 60000));
     return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min ago';
   }
   function renderInProgress() {
-    var box = $('inProg'), list = (S.prog || []).filter(function (r) { return S.area === 'ALL' || r.STATIC_SOURCE === S.area; });
+    var box = $('inProg'), list = (S.prog || []).filter(function (r) {
+      var t = WP.parseWall(r.SINCE);   /* nothing weighed on either side and older than the limit: not shown */
+      if (r.MATCH_STATUS === 'PENDING' && r.STATIC_GROSS_WT == null && r.STATIC_TARE_WT == null && !isNaN(t) && WP.plantNow() - t > WP.STALE_EMPTY_MS) return false;
+      return S.area === 'ALL' || !r.STATIC_SOURCE || r.STATIC_SOURCE === S.area;
+    });
     if (!box) return;
     box.hidden = !list.length;
     if (!list.length) return;
@@ -380,14 +418,25 @@
         '<span>Torpedo <b>' + WP.esc(r.TORPEDO_NO || '—') + '</b></span>' +
         '<span class="ip-w">Static gross ' + WP.mt(r.STATIC_GROSS_WT) + ' · In-motion gross ' + WP.mt(r.IMWB_GROSS_WT) + '</span>' +
         '<span class="ip-t">' + (isNaN(g) ? '' : 'Gross at ' + WP.hhmm(g) + ' · ') + ageText(now - t) + '</span>' +
-        WP.pillHtml('warn', PROG_LABEL[r.MATCH_STATUS] || r.MATCH_STATUS || 'In progress') + '</div>';
+        WP.pillHtml('warn', progLabel(r)) + '</div>';
     }).join('');
   }
 
   /* ---------- latest trip cards ---------- */
 /* Cards browse trips where the in-motion gross has appeared (that means the trip is matched), newest first.
-     Tare / net may still be pending; those show as dashes. */
-  function cardRows() { return inRange(S.all.filter(function (r) { return r.inG != null; }), resolve(S.d)); }
+     Tare / net may still be pending (or the whole static side: an in-motion pass that is still waiting for its
+     static weighment); those show as dashes. "Newest" = the latest of ALL the trip's times, not only its record time. */
+  function lastTime(r) {
+    var m = isNaN(r.t) ? -Infinity : r.t, raw = r.raw || {};
+    [r.inTime, WP.parseWall(raw.STATIC_GROSS_TIME), WP.parseWall(raw.STATIC_TARE_TIME), WP.parseWall(raw.IMWB_TARE_TIME)].forEach(function (v) { if (!isNaN(v) && v > m) m = v; });
+    return m;
+  }
+  function staticTime(r) {   /* when the static side was last weighed (gross or tare), else its record time */
+    var raw = r.raw || {}, a = WP.parseWall(raw.STATIC_GROSS_TIME), b = WP.parseWall(raw.STATIC_TARE_TIME), m = Math.max(isNaN(a) ? -Infinity : a, isNaN(b) ? -Infinity : b);
+    return m === -Infinity ? r.t : m;
+  }
+  function noStatic(r) { return r.stG == null && r.stT == null && r.stN == null; }
+  function cardRows() { return inRange(S.all.filter(function (r) { return r.inG != null; }), resolve(S.d)).slice().sort(function (a, b) { return lastTime(b) - lastTime(a); }); }
   function renderCards() {
     var list = cardRows(), idx = 0;
     if (S.c.key) { idx = list.findIndex(function (r) { return key(r) === S.c.key; }); if (idx < 0) { idx = 0; S.c.key = null; } }
@@ -403,10 +452,10 @@
     }
     var inP = (S.d.from || S.d.to || S.d.preset !== 'all') ? ' in the selected period' : '';
     var label = idx === 0 ? 'Latest matched trip' + inP : 'Matched trip ' + (idx + 1) + ' of ' + list.length + inP;
-    set('latestSub', label + ', recorded ' + WP.dateTimeLabel(r.t) + ' IST' + (r.ok ? '' : ' · ' + statusOf(r).t));
+    set('latestSub', label + ', last activity ' + WP.dateTimeLabel(lastTime(r)) + ' IST' + (r.ok ? '' : ' · ' + statusOf(r).t));
     set('lCast', r.cast); set('lTorp', r.torp); set('lArea', r.area);
     set('lITime', 'Weighed ' + (isNaN(r.inTime) ? '—' : WP.dateTimeLabel(r.inTime)) + ' IST');
-    set('lSTime', 'Weighed ' + WP.dateTimeLabel(r.t) + ' IST');
+    set('lSTime', noStatic(r) ? 'Not weighed yet' : 'Weighed ' + WP.dateTimeLabel(staticTime(r)) + ' IST');
     set('lIG', WP.mt(r.inG)); set('lIT', WP.mt(r.inT)); set('lIN', WP.mt(r.inN));
     set('lSG', WP.mt(r.stG)); set('lST', WP.mt(r.stT)); set('lSN', WP.mt(r.stN));
     set('nIN', WP.mt(r.inN)); set('nSN', WP.mt(r.stN));
@@ -754,7 +803,7 @@
     });
     var cmp = {
       abs: function (a, b) { return (b.diff == null ? -1 : Math.abs(b.diff)) - (a.diff == null ? -1 : Math.abs(a.diff)); },
-      time: function (a, b) { return b.t - a.t; },
+      time: function (a, b) { return (b.t - a.t) || (lastTime(b) - lastTime(a)); },   /* the Weighed column, newest first */
       torp: function (a, b) { return cmpNat(a.torp, b.torp) || b.t - a.t; },
       cast: function (a, b) { return cmpNat(a.cast, b.cast) || b.t - a.t; }
     }[f.sort];
@@ -839,6 +888,7 @@
     wireCards(); wireChart(); wireTable();
     function datePicked() {
       S.c.key = null; S.g.view = null; S.g.pinned = null; S.g.hi = ''; S.t.shown = PAGE; S.d.note = '';
+      S.d.auto = false;   /* the user chose a date: stop following the clock */
       renderAll();
     }
     WP.seg('dPresetSeg', function (v) { S.d.preset = v; S.d.from = S.d.to = ''; S.d.pd = false; syncRange(S.d, 'dPresetSeg', 'dFrom', 'dTo'); datePicked(); });
@@ -1073,7 +1123,7 @@
     });
     function load() {
       WP.getJSON('/api/dashboard?days=all&area=ALL').then(function (j) {
-        S.all = (j.rows || []).map(WP.mapRow).filter(function (r) { return !isNaN(r.t); });
+        S.all = (j.rows || []).map(WP.mapRow).filter(function (r) { return !isNaN(r.t) && !WP.isStaleEmpty(r); });
         WP.setLive(true, 'Live · updated ' + WP.hhmm(WP.plantNow()) + ' IST');
         renderAll();
       }).catch(function (e) { WP.setLive(false, e && e.status === 503 ? 'Database unavailable' : 'Cannot reach server'); });
