@@ -28,6 +28,33 @@
   </form>
 </section>
 
+<section class="card view-card" aria-labelledby="viewH">
+  <div class="head"><h2 class="ct" id="viewH">Trips table</h2><span class="sub">Applies to the Overview table and its Excel export, for everyone. Cards, chart and summary still count every trip.</span></div>
+  <form id="viewForm" autocomplete="off">
+    <div class="view-limit">
+      <label class="inl"><input type="checkbox" id="hideOn"> Hide trips whose difference (static minus in-motion net) is beyond</label>
+      <label class="inl">± <input type="number" id="hideRange" step="0.01" min="0" max="1000" required> MT</label>
+    </div>
+    {% set cols = [('weighed','Weighed'),('cast','Cast ID'),('torp','Torpedo'),('area','Area'),('shift','Shift'),('stG','Static gross'),('inG','In-motion gross'),('stT','Static tare'),('inT','In-motion tare'),('stN','Static net'),('inN','In-motion net'),('diff','Difference'),('status','Status')] %}
+    <div class="scroll">
+      <table class="view-cols">
+        <thead><tr><td></td>{% for key, label in cols %}<th scope="col">{{ label }}</th>{% endfor %}</tr></thead>
+        <tbody>
+          <tr><th scope="row">Filter</th>{% for key, label in cols %}{% set built_in = key in ['cast','torp','area','shift','status'] %}<td{% if built_in %} title="Always on"{% endif %}><input type="checkbox" data-kind="filter" value="{{ key }}" aria-label="Filter {{ label }}"{% if built_in %} checked disabled{% endif %}></td>{% endfor %}</tr>
+          <tr><th scope="row">Sort</th>{% for key, label in cols %}<td><input type="checkbox" data-kind="sort" value="{{ key }}" aria-label="Sort {{ label }}"></td>{% endfor %}</tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="rng">
+      <button class="btn pri" type="submit">Save</button>
+      <button class="btn" type="button" id="viewAll">Tick all</button>
+      <button class="btn" type="button" id="viewReset">Reset to default</button>
+      <span class="sub" id="viewMsg" role="status" aria-live="polite"></span>
+      <span class="sub view-hint">Greyed boxes are filters that are always on.</span>
+    </div>
+  </form>
+</section>
+
 <section class="ad-kpis" aria-label="Key numbers">
   <article class="card ad-kpi"><div class="t">Active now</div><div class="v" id="kNow">—</div><div class="s" id="kNowS"></div></article>
   <article class="card ad-kpi"><div class="t">Last 5 minutes</div><div class="v" id="k5">—</div><div class="s">people who requested data</div></article>

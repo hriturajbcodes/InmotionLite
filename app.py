@@ -1958,6 +1958,60 @@ def admin_usage_raw():
 # 10. START-UP
 # ============================================================================
 
+# ---- Trips table view (hide by difference, column filter / sort), saved to view_settings.json ----
+VIEW_PATH = os.environ.get("VIEW_SETTINGS_FILE") or os.path.join(os.path.dirname(SETTINGS_PATH), "view_settings.json")
+VIEW_COLUMNS = ("weighed", "cast", "torp", "area", "shift", "stG", "inG", "stT", "inT", "stN", "inN", "diff", "status")
+
+
+def view_clean(data):
+    """A complete, safe set of view settings; defaults: no limit, no sorting, a filter on every column."""
+    data = data if isinstance(data, dict) else {}
+    rng = _settings_num(data.get("limit_mt"))
+    valid = rng is not None and 0 <= rng <= 1000
+    out = {"limit_on": data.get("limit_on") is True and valid, "limit_mt": round(rng, 2) if valid else 45.0}
+    for key in ("filter_cols", "sort_cols"):
+        cols = data.get(key)
+        cols = cols if isinstance(cols, list) else (VIEW_COLUMNS if key == "filter_cols" else [])
+        out[key] = [c for c in VIEW_COLUMNS if c in cols]
+    return out
+
+
+def view_load():
+    try:
+        with open(VIEW_PATH, "r", encoding="utf-8") as f:
+            return view_clean(json.load(f))
+    except (OSError, ValueError):
+        return view_clean({})
+
+
+@app.context_processor
+def inject_view():
+    return {"view_cfg": view_load()}
+
+
+@admin_bp.route("/api/admin/view", methods=["POST"], endpoint="view")
+def admin_view():
+    state = _admin_state()
+    if state != "ok":
+        return _no_store(make_response(jsonify({"error": state}), {"login": 401, "blocked": 403, "locked": 429}[state]))
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return _no_store(make_response(jsonify({"error": "Send the settings as JSON."}), 400))
+    with _settings_lock:
+        if body.get("reset") is True:
+            if os.path.exists(VIEW_PATH):
+                os.remove(VIEW_PATH)
+        else:
+            rng = _settings_num(body.get("limit_mt"))
+            if rng is None or not 0 <= rng <= 1000:
+                return _no_store(make_response(jsonify({"error": "Range must be a number from 0 to 1000 MT."}), 400))
+            tmp = VIEW_PATH + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(view_clean(body), f)
+            os.replace(tmp, VIEW_PATH)
+    return _no_store(jsonify(view_load()))
+
+
 # Who is using the site (admin page) and the shared-answer cache
 init_activity(app, PLANT_TZ)
 app.register_blueprint(admin_bp)

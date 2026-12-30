@@ -807,7 +807,8 @@
       torp: function (a, b) { return cmpNat(a.torp, b.torp) || b.t - a.t; },
       cast: function (a, b) { return cmpNat(a.cast, b.cast) || b.t - a.t; }
     }[f.sort];
-    return rows.sort(cmp);
+    rows.sort(cmp);
+    return WP.viewApply ? WP.viewApply(rows, statusOf) : rows;   /* view.js: admin table settings */
   }
   function renderTable() {
     var base = tableRange(), rows = filtered();
@@ -829,6 +830,7 @@
     $('tFoot').textContent = rows.length ? 'Export includes all ' + rows.length + ' filtered trips, not only those shown.' : '';
     $('tMore').hidden = rows.length <= S.t.shown;
     $('exportBtn').disabled = !rows.length;
+    if (WP.viewNote) WP.viewNote();
   }
   function wireTable() {
     var map = { fCast: 'cast', fTorp: 'torp', fArea: 'area', fShift: 'shift', fDir: 'dir', fStatus: 'status', fSort: 'sort' };
@@ -856,6 +858,7 @@
     if (f.dir) active.Direction = f.dir === 'hi' ? 'Static higher' : 'In-motion higher';
     if (f.status) active.Status = f.status === 'out' ? 'Outside tolerance' : f.status === 'in' ? 'Inside tolerance' : 'Not complete';
     if (f.min) active['Min difference'] = f.min + ' MT';
+    if (WP.viewExport) WP.viewExport(active);
     var btn = $('exportBtn'); btn.disabled = true; msg('Preparing Excel file…');
     fetch('/api/export', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },

@@ -1,0 +1,19 @@
+/* Admin button, column sort / filter controls, and the admin "Trips table" card */
+.admin-btn{min-height:34px}
+.admin-btn[aria-current="page"]{background:var(--ink);color:var(--on-ink);border-color:var(--ink)}
+.col-sort{border:0;background:none;padding:0;cursor:pointer;font:inherit;color:inherit;text-align:inherit}
+.col-sort::after{content:' \2195';opacity:.45}
+.col-sort[data-dir="up"]::after{content:' \2191';opacity:1}
+.col-sort[data-dir="down"]::after{content:' \2193';opacity:1}
+.tr.tf .col-filter{width:100%;min-width:0}
+.tr.tf select+.col-filter{margin-top:4px}
+.view-limit{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:12px 0;padding:10px 14px;background:var(--bg);border:1px solid var(--line);border-radius:10px}
+.view-limit input[type=number]{width:90px;min-height:32px;padding:0 8px;border:1px solid var(--line3);border-radius:8px;background:var(--card)}
+.view-card input[type=checkbox]{width:17px;height:17px;margin:0;accent-color:var(--blue-sel);cursor:pointer}
+.view-card input[type=checkbox]:disabled{cursor:default}
+.view-cols{width:100%;min-width:900px;table-layout:fixed;border-collapse:collapse;margin:0 0 14px;font-size:12px;text-align:center}
+.view-cols th,.view-cols td{padding:8px 4px;border-top:1px solid var(--line);vertical-align:middle}
+.view-cols thead th,.view-cols thead td{border-top:0;font-weight:600;color:var(--ink2);line-height:1.3}
+.view-cols tr>:first-child{width:56px;text-align:left}
+.view-cols tbody th{font-weight:600}
+.view-hint{margin-left:auto}
